@@ -1,4 +1,4 @@
-from pydantic import SecretStr
+from pydantic import PositiveFloat, PositiveInt, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -27,7 +27,19 @@ class APISettings(BaseSettings):
     API_KEY: SecretStr = SecretStr("")
 
 
-class Settings(DatabaseSettings, APISettings):
+class RabbitMQSettings(BaseSettings):
+    RABBITMQ_HOST: str = "localhost"
+    RABBITMQ_PORT: int = 5672
+    RABBITMQ_USER: str = "payflow"
+    RABBITMQ_PASSWORD: SecretStr = SecretStr("payflow")
+
+
+class OutboxSettings(BaseSettings):
+    OUTBOX_BATCH_SIZE: PositiveInt = 10
+    OUTBOX_POLL_INTERVAL: PositiveFloat = 0.5
+
+
+class Settings(DatabaseSettings, APISettings, RabbitMQSettings, OutboxSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
 

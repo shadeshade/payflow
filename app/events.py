@@ -1,9 +1,8 @@
 from uuid import UUID
 
+from app.constants import PAYMENTS_NEW
 from app.db.models import OutboxEvent
 from app.schemas import PaymentCreatedEvent
-
-PAYMENTS_NEW = "payments.new"
 
 
 def build_payment_created_event(payment_id: UUID) -> OutboxEvent:

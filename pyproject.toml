@@ -13,6 +13,7 @@ dependencies = [
     "alembic>=1.14",
     "faststream[rabbit]>=0.5",
     "httpx>=0.28",
+    "pamqp>=6.0",
 ]
 
 [build-system]
