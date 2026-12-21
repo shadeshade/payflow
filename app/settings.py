@@ -1,3 +1,4 @@
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -21,7 +22,12 @@ class DatabaseSettings(BaseSettings):
         ).render_as_string(hide_password=False)
 
 
-class Settings(DatabaseSettings):
+class APISettings(BaseSettings):
+    # Ключ проверяем при создании FastAPI, чтобы он не требовался для миграций.
+    API_KEY: SecretStr = SecretStr("")
+
+
+class Settings(DatabaseSettings, APISettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
 

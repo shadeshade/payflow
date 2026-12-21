@@ -10,7 +10,7 @@ from app.db.models.base import Base
 
 
 class OutboxEvent(Base):
-    """Событие для RabbitMQ, которое сохраняем в одной транзакции с платежом."""
+    """Событие, которое сохраняем в одной транзакции с платежом."""
 
     __tablename__ = "outbox"
     __table_args__ = (
@@ -23,11 +23,11 @@ class OutboxEvent(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    event_type: Mapped[str] = mapped_column(String(100))  # Например, payment.created
-    routing_key: Mapped[str] = mapped_column(String(255))  # Например, payments.new
-    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)  # {"payment_id": "<uuid>"}
+    event_type: Mapped[str] = mapped_column(String(100))
+    routing_key: Mapped[str] = mapped_column(String(255))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
-    # Relay учитывает здесь попытки публикации в RabbitMQ.
+    # Relay учитывает здесь попытки публикации события.
     attempts: Mapped[int] = mapped_column(server_default="0")
     last_error: Mapped[str | None] = mapped_column(Text)
 
