@@ -39,7 +39,11 @@ class OutboxSettings(BaseSettings):
     OUTBOX_POLL_INTERVAL: PositiveFloat = 0.5
 
 
-class Settings(DatabaseSettings, APISettings, RabbitMQSettings, OutboxSettings):
+class WebhookSettings(BaseSettings):
+    WEBHOOK_TIMEOUT: PositiveFloat = 5.0
+
+
+class Settings(DatabaseSettings, APISettings, RabbitMQSettings, OutboxSettings, WebhookSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
 

@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Row, select
+from sqlalchemy import Row, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,3 +52,21 @@ class PaymentRepository:
 
     async def get_by_id(self, payment_id: UUID, *, for_update: bool = False) -> Payment | None:
         return await self.session.get(Payment, payment_id, with_for_update=for_update)
+
+    async def start_webhook_attempt(self, payment_id: UUID) -> bool:
+        """Учитывает попытку, если доставка ещё не подтверждена."""
+        stmt = (
+            update(Payment)
+            .where(Payment.id == payment_id, Payment.webhook_delivered_at.is_(None))
+            .values(webhook_attempts=Payment.webhook_attempts + 1)
+            .returning(Payment.id)
+        )
+        return await self.session.scalar(stmt) is not None
+
+    async def mark_webhook_delivered(self, payment_id: UUID) -> None:
+        stmt = (
+            update(Payment)
+            .where(Payment.id == payment_id, Payment.webhook_delivered_at.is_(None))
+            .values(webhook_delivered_at=func.now())
+        )
+        await self.session.execute(stmt)
