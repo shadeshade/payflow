@@ -22,8 +22,8 @@ payments_queue = RabbitQueue(
 )
 
 
-def create_broker() -> RabbitBroker:
-    """Создаёт отдельный клиент RabbitMQ для relay или consumer."""
+def create_broker(*, prefetch_count: int | None = None) -> RabbitBroker:
+    """Создаёт и настраивает клиент RabbitMQ."""
     return RabbitBroker(
         host=settings.RABBITMQ_HOST,
         port=settings.RABBITMQ_PORT,
@@ -32,8 +32,11 @@ def create_broker() -> RabbitBroker:
             username=settings.RABBITMQ_USER,
             password=settings.RABBITMQ_PASSWORD.get_secret_value(),
         ),
-        # Брокер может подтвердить публикацию, даже если сообщение не попало в очередь.
-        default_channel=Channel(publisher_confirms=True, on_return_raises=True),
+        default_channel=Channel(
+            prefetch_count=prefetch_count,
+            publisher_confirms=True,
+            on_return_raises=True,  # Если нет маршрута, relay получит исключение.
+        ),
     )
 
 

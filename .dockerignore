@@ -1,0 +1,10 @@
+*
+!.python-version
+!pyproject.toml
+!uv.lock
+!alembic.ini
+!app/
+!migrations/
+!webhook_mock.py
+**/__pycache__/
+**/*.py[cod]

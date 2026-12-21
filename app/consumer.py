@@ -6,17 +6,18 @@ from typing import Annotated
 
 import httpx
 from faststream import AckPolicy, Context, ContextRepo, FastStream
-from faststream.rabbit import Channel, RabbitMessage
+from faststream.rabbit import RabbitMessage
 
 from app.broker import create_broker, declare_topology, payments_exchange, payments_queue
-from app.constants import MAX_ATTEMPTS
+from app.constants import CONSUMER_PREFETCH_COUNT, MAX_ATTEMPTS
 from app.db.session import engine
 from app.exceptions import WebhookDeliveryError
 from app.schemas import PaymentCreatedEvent
 from app.services.processing import process_if_pending, send_webhook
 
 logger = logging.getLogger(__name__)
-broker = create_broker()
+# FastStream использует для подписки канал, на котором объявили очередь.
+broker = create_broker(prefetch_count=CONSUMER_PREFETCH_COUNT)
 
 
 @asynccontextmanager
@@ -37,7 +38,6 @@ app = FastStream(broker, lifespan=lifespan)
 @broker.subscriber(
     payments_queue,
     payments_exchange,
-    channel=Channel(prefetch_count=1),
     ack_policy=AckPolicy.MANUAL,
     # Разбираем JSON сами, чтобы при ошибке формата тоже отправить NACK.
     decoder=lambda message: message.body,
