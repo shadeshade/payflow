@@ -7,7 +7,7 @@ class DatabaseSettings(BaseSettings):
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
     POSTGRES_USER: str = "payflow"
-    POSTGRES_PASSWORD: str = "payflow"
+    POSTGRES_PASSWORD: SecretStr = SecretStr("payflow")
     POSTGRES_DB: str = "payflow"
 
     @property
@@ -15,7 +15,7 @@ class DatabaseSettings(BaseSettings):
         return URL.create(
             drivername="postgresql+asyncpg",
             username=self.POSTGRES_USER,
-            password=self.POSTGRES_PASSWORD,
+            password=self.POSTGRES_PASSWORD.get_secret_value(),
             host=self.POSTGRES_HOST,
             port=self.POSTGRES_PORT,
             database=self.POSTGRES_DB,
@@ -32,7 +32,7 @@ class RabbitMQSettings(BaseSettings):
     RABBITMQ_PORT: int = 5672
     RABBITMQ_USER: str = "payflow"
     RABBITMQ_PASSWORD: SecretStr = SecretStr("payflow")
-    CONSUMER_PREFETCH_COUNT: PositiveInt = Field(default=50, le=65_535)
+    CONSUMER_PREFETCH_COUNT: PositiveInt = Field(default=100, le=65_535)
 
 
 class OutboxSettings(BaseSettings):

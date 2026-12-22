@@ -7,7 +7,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.api import dependencies
-from app.api.app import initialize_app
 from app.db.models import Base
 from app.services import processing
 from app.settings import settings
@@ -38,6 +37,8 @@ async def sessions(monkeypatch):
 @pytest.fixture
 async def api(sessions, monkeypatch):
     monkeypatch.setattr(settings, "API_KEY", SecretStr("test-key"))
+    from app.main import initialize_app
+
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=initialize_app()),
         base_url="http://test/api/v1/",

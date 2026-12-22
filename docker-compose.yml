@@ -1,5 +1,4 @@
 x-app: &app
-  image: ${COMPOSE_PROJECT_NAME}-app:local
   build: .
 
 x-postgres-env: &postgres-env
@@ -64,8 +63,8 @@ services:
     environment:
       <<: *service-env
       API_KEY: ${API_KEY}
-      OUTBOX_BATCH_SIZE:
-      OUTBOX_POLL_INTERVAL:
+      OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE}
+      OUTBOX_POLL_INTERVAL: ${OUTBOX_POLL_INTERVAL}
     ports:
       - "127.0.0.1:${API_PORT}:8000"
     depends_on:
@@ -82,8 +81,8 @@ services:
     command: ["python", "-m", "app.consumer"]
     environment:
       <<: *service-env
-      CONSUMER_PREFETCH_COUNT:
-      WEBHOOK_TIMEOUT:
+      CONSUMER_PREFETCH_COUNT: ${CONSUMER_PREFETCH_COUNT}
+      WEBHOOK_TIMEOUT: ${WEBHOOK_TIMEOUT}
     depends_on:
       migrate:
         condition: service_completed_successfully

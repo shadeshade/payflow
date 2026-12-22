@@ -10,6 +10,7 @@ from pydantic import (
     HttpUrl,
     JsonValue,
     PlainSerializer,
+    field_validator,
 )
 
 from app.constants import Currency, PaymentStatus
@@ -22,6 +23,18 @@ Amount = Annotated[
 WebhookUrl = Annotated[HttpUrl, Field(max_length=2048)]
 
 
+def _check_metadata(value: JsonValue) -> None:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _check_metadata(key)
+            _check_metadata(item)
+    elif isinstance(value, list):
+        for item in value:
+            _check_metadata(item)
+    elif isinstance(value, str) and "\x00" in value:
+        raise ValueError("Метаданные не должны содержать нулевой символ")
+
+
 class PaymentCreate(BaseModel):
     """Тело запроса на создание платежа."""
 
@@ -29,9 +42,16 @@ class PaymentCreate(BaseModel):
 
     amount: Amount
     currency: Currency
-    description: str | None = Field(default=None, max_length=500)
+    description: str | None = Field(default=None, max_length=500, pattern=r"^[^\x00]*$")
     metadata: dict[str, JsonValue] = Field(default_factory=dict)
     webhook_url: WebhookUrl
+
+    @field_validator("metadata")
+    @classmethod
+    def validate_metadata(cls, value: dict[str, JsonValue]) -> dict[str, JsonValue]:
+        # PostgreSQL JSONB не поддерживает нулевой символ, в том числе в ключах.
+        _check_metadata(value)
+        return value
 
 
 class PaymentCreateResponse(BaseModel):

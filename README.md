@@ -4,7 +4,9 @@
 
 ## Запуск
 
-Нужны Docker и Docker Compose v2. В корне проекта создайте `.env` из примера.
+Нужны Docker и Docker Compose v2. Все команды ниже выполняйте в терминале из корня проекта, например во вкладке **Terminal** в PyCharm. Примеры рассчитаны на Bash или Zsh.
+
+Создайте `.env` из примера.
 
 ```bash
 cp .env.example .env
@@ -17,9 +19,15 @@ docker compose up --build -d
 docker compose ps -a
 ```
 
-Когда `api` станет `healthy`, откройте [Swagger UI](http://127.0.0.1:8000/docs). Для `migrate` статус `exited (0)` означает, что миграции прошли успешно. Остановить сервисы с сохранением данных можно командой `docker compose down`.
+Когда `api` станет `healthy`, переходите к примерам запросов ниже. Для `migrate` статус `exited (0)` означает, что миграции прошли успешно.
+
+Документацию API можно посмотреть в браузере через [Swagger UI](http://127.0.0.1:8000/docs). Там же можно отправлять запросы через интерфейс.
+
+Остановить сервисы с сохранением данных можно командой `docker compose down` в терминале.
 
 ## Создать платёж
+
+Скопируйте весь блок в тот же терминал и выполните. Первая команда получает API-ключ из контейнера, а `curl` отправляет запрос.
 
 ```bash
 API_KEY=$(docker compose exec -T api printenv API_KEY)
@@ -54,13 +62,45 @@ curl -i "http://127.0.0.1:8000/api/v1/payments/$PAYMENT_ID" -H "X-API-Key: $API_
 
 ## Проверить повторы и DLQ
 
-Для каждого сценария повторите POST с **новым `Idempotency-Key`**. В `webhook_url` меняйте только путь после `http://webhook-mock:8080`.
+`/fail` — сценарий тестового приёмника webhook, который всегда отвечает `503`. После трёх ошибок доставки сообщение попадает в DLQ, а статус платежа остаётся прежним.
 
-| Путь | Ответы приёмника | Результат |
-| --- | --- | --- |
-| `/ok` | `200` | Доставка с первой попытки |
-| `/flaky` | `503 → 503 → 200` | Доставка с третьей попытки |
-| `/fail` | `503 → 503 → 503` | RabbitMQ переносит сообщение в `payments.new.dlq` |
+Скопируйте нужный блок целиком в терминал из корня проекта. При повторном запуске меняйте `Idempotency-Key`, например на `order-flaky-2` или `order-fail-2`.
+
+**Повторные попытки — `/flaky`.** Приёмник ответит `503`, `503`, затем `200`. Уведомление будет доставлено с третьей попытки.
+
+```bash
+API_KEY=$(docker compose exec -T api printenv API_KEY)
+
+curl -i http://127.0.0.1:8000/api/v1/payments \
+  -H "X-API-Key: $API_KEY" \
+  -H "Idempotency-Key: order-flaky-1" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "amount": "1250.00",
+    "currency": "RUB",
+    "description": "Проверка повторных попыток webhook",
+    "webhook_url": "http://webhook-mock:8080/flaky"
+  }'
+```
+
+**Ошибка доставки webhook — `/fail`.** Приёмник трижды ответит `503`, после чего сообщение попадёт в `payments.new.dlq`.
+
+```bash
+API_KEY=$(docker compose exec -T api printenv API_KEY)
+
+curl -i http://127.0.0.1:8000/api/v1/payments \
+  -H "X-API-Key: $API_KEY" \
+  -H "Idempotency-Key: order-fail-1" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "amount": "1250.00",
+    "currency": "RUB",
+    "description": "Проверка DLQ",
+    "webhook_url": "http://webhook-mock:8080/fail"
+  }'
+```
+
+Оба запроса вернут `202 Accepted`. Результат доставки уведомлений смотрите в логах. После просмотра нажмите `Ctrl+C`, чтобы вернуться к вводу команд.
 
 ```bash
 docker compose logs -f consumer webhook-mock
@@ -71,8 +111,9 @@ docker compose logs -f consumer webhook-mock
 ## Как устроена обработка
 
 - API сохраняет платёж и событие в одной транзакции. Outbox Relay запускается вместе с FastAPI и публикует событие в `payments.new`. Если RabbitMQ недоступен, relay повторит публикацию после восстановления связи.
-- Один consumer FastStream обрабатывает до 50 сообщений одновременно. Лимит задаёт `CONSUMER_PREFETCH_COUNT` в `.env`.
+- Один consumer FastStream обрабатывает до 100 сообщений одновременно. Лимит задаёт `CONSUMER_PREFETCH_COUNT` в `.env`.
 - Consumer резервирует платёж на 10 секунд и вызывает эмулятор шлюза вне транзакции. Если consumer остановится до записи результата, после истечения резерва обработку можно повторить.
+- При недоступности PostgreSQL consumer ждёт восстановления с паузами от 1 до 30 секунд. Ожидание не расходует попытки обработки, сообщение остаётся неподтверждённым.
 - Результат платежа сохраняется до отправки webhook. При ошибке доставки consumer повторяет только уведомление с паузами 1 и 2 секунды.
 - После ответа `2xx` consumer сохраняет время доставки и подтверждает сообщение. Если клиент принял webhook, а consumer остановился до записи в БД, уведомление может прийти повторно. Дубли можно распознать по `payment_id`.
 

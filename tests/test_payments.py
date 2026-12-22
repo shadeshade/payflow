@@ -1,4 +1,5 @@
 import asyncio
+import json
 from decimal import Decimal
 
 import pytest
@@ -31,6 +32,19 @@ async def test_exact_amount_and_idempotency_for_json_numbers(api, sessions):
     assert details.json()["metadata"] == {"rates": [1.25]}
     async with sessions() as session:
         assert await session.scalar(select(Payment.amount)) == Decimal("100000000000000.01")
+
+
+async def test_valid_metadata_keeps_json_types(api, payment_data):
+    metadata = {"_sa_label": "NaN", "nested": [{"rate": 1.25, "empty": None}], "note": "Строка\n\t"}
+    response = await api.post(
+        "payments", json={**payment_data, "description": "Заказ\n42", "metadata": metadata}
+    )
+
+    assert response.status_code == 202
+    details = await api.get(f"payments/{response.json()['payment_id']}")
+    assert details.status_code == 200
+    assert details.json()["metadata"] == metadata
+    assert details.json()["description"] == "Заказ\n42"
 
 
 async def test_concurrent_requests_create_one_payment_and_event(api, sessions, payment_data):
@@ -66,6 +80,54 @@ async def test_outbox_insert_failure_rolls_back_payment(api, sessions, payment_d
     with pytest.raises(IntegrityError, match="reject_event"):
         await api.post("payments", json=payment_data)
 
+    async with sessions() as session:
+        assert await session.scalar(select(Payment.id)) is None
+        assert await session.scalar(select(OutboxEvent.id)) is None
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("description", "Заказ\x00"),
+        ("metadata", {"order\x00": 42}),
+        ("metadata", {"orders": [{"description": "Заказ\x00"}]}),
+        *[("amount", value) for value in (float("nan"), float("inf"), float("-inf"))],
+        *[
+            ("metadata", {"rates": [value]})
+            for value in (float("nan"), float("inf"), float("-inf"))
+        ],
+        *[("amount", value) for value in ("NaN", "Infinity", "-Infinity")],
+    ],
+)
+async def test_invalid_input_returns_422_without_creating_payment(
+    api, sessions, payment_data, field, value
+):
+    # json.dumps позволяет проверить и невалидные JSON-токены NaN/Infinity.
+    body = json.dumps({**payment_data, field: value})
+    response = await api.post(
+        "payments", content=body, headers={"Content-Type": "application/json"}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]
+    async with sessions() as session:
+        assert await session.scalar(select(Payment.id)) is None
+        assert await session.scalar(select(OutboxEvent.id)) is None
+
+
+@pytest.mark.parametrize("field", ["amount", "metadata"])
+async def test_out_of_range_number_returns_422(api, sessions, payment_data, field):
+    body = json.dumps(payment_data)
+    if field == "amount":
+        body = body.replace('"125.00"', "1e400")
+    else:
+        body = body[:-1] + ', "metadata": {"rates": [1e400]}}'
+    response = await api.post(
+        "payments", content=body, headers={"Content-Type": "application/json"}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]
     async with sessions() as session:
         assert await session.scalar(select(Payment.id)) is None
         assert await session.scalar(select(OutboxEvent.id)) is None
