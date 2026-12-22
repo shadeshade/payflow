@@ -1,4 +1,4 @@
-from pydantic import PositiveFloat, PositiveInt, SecretStr
+from pydantic import Field, PositiveFloat, PositiveInt, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -32,6 +32,7 @@ class RabbitMQSettings(BaseSettings):
     RABBITMQ_PORT: int = 5672
     RABBITMQ_USER: str = "payflow"
     RABBITMQ_PASSWORD: SecretStr = SecretStr("payflow")
+    CONSUMER_PREFETCH_COUNT: PositiveInt = Field(default=50, le=65_535)
 
 
 class OutboxSettings(BaseSettings):

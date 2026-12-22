@@ -1,9 +1,9 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Row, func, select, update
+from sqlalchemy import Row, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,8 +50,39 @@ class PaymentRepository:
         stmt = select(Payment).where(Payment.idempotency_key == idempotency_key)
         return await self.session.scalar(stmt)
 
-    async def get_by_id(self, payment_id: UUID, *, for_update: bool = False) -> Payment | None:
-        return await self.session.get(Payment, payment_id, with_for_update=for_update)
+    async def get_by_id(self, payment_id: UUID) -> Payment | None:
+        return await self.session.get(Payment, payment_id)
+
+    async def claim_processing(self, payment_id: UUID, duration: timedelta) -> datetime | None:
+        """Атомарно резервирует свободный платёж и возвращает срок резерва."""
+        stmt = (
+            update(Payment)
+            .where(
+                Payment.id == payment_id,
+                Payment.status == PaymentStatus.PENDING,
+                or_(Payment.processing_until.is_(None), Payment.processing_until <= func.now()),
+            )
+            .values(processing_until=func.now() + duration)
+            .returning(Payment.processing_until)
+        )
+        return await self.session.scalar(stmt)
+
+    async def finish_processing(
+        self, payment_id: UUID, processing_until: datetime, status: PaymentStatus | None
+    ) -> Payment | None:
+        """Сохраняет результат своей попытки. При исключении только снимает резерв."""
+        stmt = (
+            update(Payment)
+            .where(
+                Payment.id == payment_id,
+                Payment.status == PaymentStatus.PENDING,
+                Payment.processing_until == processing_until,
+            )
+            .values(processing_until=None)
+        )
+        if status is not None:
+            stmt = stmt.values(status=status, processed_at=func.now())
+        return await self.session.scalar(stmt.returning(Payment))
 
     async def start_webhook_attempt(self, payment_id: UUID) -> bool:
         """Учитывает попытку, если доставка ещё не подтверждена."""

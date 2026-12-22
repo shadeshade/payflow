@@ -49,6 +49,8 @@ class Payment(Base):
     webhook_delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # После сбоя consumer другая попытка сможет забрать платёж по истечении этого срока.
+    processing_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Фиксируем вместе со статусом succeeded или failed до отправки webhook.
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

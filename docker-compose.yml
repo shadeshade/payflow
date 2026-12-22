@@ -82,6 +82,7 @@ services:
     command: ["python", "-m", "app.consumer"]
     environment:
       <<: *service-env
+      CONSUMER_PREFETCH_COUNT:
       WEBHOOK_TIMEOUT:
     depends_on:
       migrate:

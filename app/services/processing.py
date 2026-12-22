@@ -1,6 +1,6 @@
 import asyncio
 import random
-from datetime import UTC, datetime
+from datetime import timedelta
 from uuid import UUID
 
 import httpx
@@ -8,6 +8,8 @@ import httpx
 from app.constants import (
     PAYMENT_MAX_DELAY,
     PAYMENT_MIN_DELAY,
+    PAYMENT_POLL_INTERVAL,
+    PAYMENT_PROCESSING_TIMEOUT,
     PAYMENT_SUCCESS_PROBABILITY,
     PaymentStatus,
 )
@@ -19,10 +21,12 @@ from app.schemas import PaymentWebhook
 from app.settings import settings
 
 
-async def simulate_payment_gateway() -> PaymentStatus:
+async def simulate_payment_gateway(payment_id: UUID) -> PaymentStatus:
     """Эмулирует задержку платёжного шлюза и возвращает итоговый статус платежа."""
     await asyncio.sleep(random.uniform(PAYMENT_MIN_DELAY, PAYMENT_MAX_DELAY))
-    if random.random() < PAYMENT_SUCCESS_PROBABILITY:
+    # В реальном шлюзе идемпотентность по payment_id должен обеспечить провайдер.
+    rng = random.Random(payment_id.int)
+    if rng.random() < PAYMENT_SUCCESS_PROBABILITY:
         return PaymentStatus.SUCCEEDED
     return PaymentStatus.FAILED
 
@@ -30,20 +34,37 @@ async def simulate_payment_gateway() -> PaymentStatus:
 async def process_if_pending(payment_id: UUID) -> Payment:
     """Обрабатывает платёж в статусе pending или возвращает сохранённый результат.
 
-    1. Блокируем строку платежа, чтобы две доставки не вызвали шлюз одновременно.
-    2. Если платёж уже обработан, пропускаем вызов шлюза.
-    3. Фиксируем статус и время обработки до отправки webhook.
+    1. Резервируем платёж. Если он занят, ждём завершения обработки или истечения резерва.
+    2. Вызываем шлюз вне транзакции.
+    3. Сохраняем результат, только если платёж всё ещё закреплён за нашей попыткой.
     """
-    async with SessionLocal.begin() as session:
-        payment = await PaymentRepository(session).get_by_id(payment_id, for_update=True)
-        if payment is None:
-            raise NotFoundError
+    duration = timedelta(seconds=PAYMENT_PROCESSING_TIMEOUT)
+    while True:
+        async with SessionLocal.begin() as session:
+            payments = PaymentRepository(session)
+            processing_until = await payments.claim_processing(payment_id, duration)
+            if processing_until is None:
+                payment = await payments.get_by_id(payment_id)
+                if payment is None:
+                    raise NotFoundError
+                if payment.status != PaymentStatus.PENDING:
+                    return payment
 
-        if payment.status == PaymentStatus.PENDING:
-            payment.status = await simulate_payment_gateway()
-            payment.processed_at = datetime.now(UTC)
+        if processing_until is None:
+            await asyncio.sleep(PAYMENT_POLL_INTERVAL)
+            continue
 
-    return payment
+        status = None
+        try:
+            status = await simulate_payment_gateway(payment_id)
+        finally:
+            async with SessionLocal.begin() as session:
+                payment = await PaymentRepository(session).finish_processing(
+                    payment_id, processing_until, status
+                )
+        if payment is not None:
+            return payment
+        # За время вызова шлюза резерв перешёл к другой попытке. Дождёмся её результата.
 
 
 async def send_webhook(payment: Payment, client: httpx.AsyncClient) -> None:

@@ -7,17 +7,20 @@ from typing import Annotated
 import httpx
 from faststream import AckPolicy, Context, ContextRepo, FastStream
 from faststream.rabbit import RabbitMessage
+from pydantic import ValidationError
+from sqlalchemy.exc import OperationalError
 
 from app.broker import create_broker, declare_topology, payments_exchange, payments_queue
-from app.constants import CONSUMER_PREFETCH_COUNT, MAX_ATTEMPTS
+from app.constants import MAX_ATTEMPTS
 from app.db.session import engine
-from app.exceptions import WebhookDeliveryError
+from app.exceptions import NotFoundError, WebhookDeliveryError
 from app.schemas import PaymentCreatedEvent
 from app.services.processing import process_if_pending, send_webhook
+from app.settings import settings
 
 logger = logging.getLogger(__name__)
 # FastStream использует для подписки канал, на котором объявили очередь.
-broker = create_broker(prefetch_count=CONSUMER_PREFETCH_COUNT)
+broker = create_broker(prefetch_count=settings.CONSUMER_PREFETCH_COUNT)
 
 
 @asynccontextmanager
@@ -60,23 +63,38 @@ async def handle_payment(
             payment_id = PaymentCreatedEvent.model_validate_json(body).payment_id
             payment = await process_if_pending(payment_id)
             await send_webhook(payment, client)
-        except Exception as error:
-            # При ручном ACK необработанная ошибка оставит сообщение неподтверждённым.
+        except (
+            ValidationError,
+            NotFoundError,
+            WebhookDeliveryError,
+            OperationalError,
+            TimeoutError,
+        ) as error:
             logger.warning(
-                "Ошибка обработки message_id=%s payment_id=%s попытка=%d/%d причина=%s",
-                message.message_id,
+                "Ошибка обработки payment_id=%s попытка=%d/%d причина=%s",
                 payment_id,
                 attempt,
                 MAX_ATTEMPTS,
                 str(error) if isinstance(error, WebhookDeliveryError) else type(error).__name__,
             )
-            if attempt == MAX_ATTEMPTS:
-                await message.nack(requeue=False)
-                return
-            await asyncio.sleep(2 ** (attempt - 1))
+        except Exception as error:
+            # В тексте ошибки и цепочке исключений могут быть URL и параметры SQL.
+            safe_error = Exception(type(error).__name__).with_traceback(error.__traceback__)
+            logger.exception(
+                "Неожиданная ошибка обработки payment_id=%s попытка=%d/%d",
+                payment_id,
+                attempt,
+                MAX_ATTEMPTS,
+                exc_info=safe_error,
+            )
         else:
             await message.ack()
             return
+
+        if attempt == MAX_ATTEMPTS:
+            await message.nack(requeue=False)
+            return
+        await asyncio.sleep(2 ** (attempt - 1))
 
 
 if __name__ == "__main__":

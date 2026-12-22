@@ -1,10 +1,36 @@
 import asyncio
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
 from app.db.models import OutboxEvent, Payment
+
+
+async def test_exact_amount_and_idempotency_for_json_numbers(api, sessions):
+    async def create(amount):
+        # Отправляем JSON напрямую, чтобы клиент не округлил сумму через float.
+        body = (
+            f'{{"amount":{amount},"currency":"RUB","webhook_url":"https://example.org/hook",'
+            '"metadata":{"rates":[1.25]}}'
+        )
+        return await api.post(
+            "payments", content=body, headers={"Content-Type": "application/json"}
+        )
+
+    created = await create("100000000000000.01")
+    repeated = await create('"100000000000000.01"')
+    conflict = await create("100000000000000.02")
+
+    assert created.status_code == repeated.status_code == 202
+    assert repeated.json() == created.json()
+    assert conflict.status_code == 409
+    details = await api.get(f"payments/{created.json()['payment_id']}")
+    assert details.json()["amount"] == "100000000000000.01"
+    assert details.json()["metadata"] == {"rates": [1.25]}
+    async with sessions() as session:
+        assert await session.scalar(select(Payment.amount)) == Decimal("100000000000000.01")
 
 
 async def test_concurrent_requests_create_one_payment_and_event(api, sessions, payment_data):
